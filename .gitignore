@@ -1,0 +1,23 @@
+# Build artifacts & compiled executables
+/dist/
+/bin/
+/ao3-dl
+*.exe
+*.test
+*.out
+coverage.out
+
+# Generated ebook outputs at repository root
+/examples/
+/*.epub
+/*.azw3
+/*.mobi
+/*.html
+
+# Local Go/editor/OS files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*~
