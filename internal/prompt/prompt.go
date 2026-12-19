@@ -2,6 +2,7 @@ package prompt
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -25,22 +26,43 @@ type Prompter struct {
 	scan   *bufio.Scanner
 }
 
+// IsInteractiveTerminal reports whether both in and out are interactive
+// terminal/console file descriptors.
+func IsInteractiveTerminal(in io.Reader, out io.Writer) bool {
+	fIn, okIn := in.(*os.File)
+	fOut, okOut := out.(*os.File)
+	if !okIn || !okOut {
+		return false
+	}
+	return isatty.IsTerminal(fIn.Fd()) && isatty.IsTerminal(fOut.Fd())
+}
+
 // New constructs a Prompter, automatically selecting TUI mode when both stdin
 // and stdout are interactive terminals (unless AO3DL_SIMPLE_PROMPT=1).
 func New(in io.Reader, out io.Writer) *Prompter {
-	useTUI := false
-	if os.Getenv("AO3DL_SIMPLE_PROMPT") != "1" {
-		if fIn, ok := in.(*os.File); ok {
-			if fOut, ok := out.(*os.File); ok {
-				useTUI = isatty.IsTerminal(fIn.Fd()) && isatty.IsTerminal(fOut.Fd())
-			}
-		}
-	}
+	useTUI := os.Getenv("AO3DL_SIMPLE_PROMPT") != "1" && IsInteractiveTerminal(in, out)
 	return &Prompter{
 		In:     in,
 		Out:    out,
 		UseTUI: useTUI,
 	}
+}
+
+// IsUserAbort reports whether err was caused by the user aborting an
+// interactive prompt (e.g. pressing Ctrl+C).
+func IsUserAbort(err error) bool {
+	return errors.Is(err, huh.ErrUserAborted)
+}
+
+// WaitForExit prompts the user to press Enter before closing the console.
+func (p *Prompter) WaitForExit() {
+	flushConsoleInput(p.In)
+	fmt.Fprint(p.Out, "\nPress Enter to exit...")
+	if p.scan != nil {
+		p.scan.Scan()
+		return
+	}
+	_, _ = bufio.NewReader(p.In).ReadBytes('\n')
 }
 
 func (p *Prompter) scanner() *bufio.Scanner {

@@ -2,9 +2,12 @@ package prompt
 
 import (
 	"bytes"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/charmbracelet/huh"
 
 	"github.com/letkowsky/ao3-dl/internal/model"
 )
@@ -85,5 +88,54 @@ func TestSimplePromptFormatHTMLAndDefaultImages(t *testing.T) {
 	inc, err := p.AskIncludeImages()
 	if err != nil || !inc {
 		t.Fatalf("got (%v, %v), want (true, nil)", inc, err)
+	}
+}
+
+func TestWaitForExit(t *testing.T) {
+	t.Run("fresh prompter", func(t *testing.T) {
+		var out bytes.Buffer
+		p := New(strings.NewReader("\r\n"), &out)
+		if p.scan != nil {
+			t.Fatalf("expected nil scanner on fresh prompter")
+		}
+		p.WaitForExit()
+		if got := out.String(); !strings.Contains(got, "Press Enter to exit...") {
+			t.Fatalf("unexpected output: %q", got)
+		}
+	})
+
+	t.Run("after prompt using buffered scanner", func(t *testing.T) {
+		var out bytes.Buffer
+		p := New(strings.NewReader("epub\n\n"), &out)
+		if _, err := p.AskFormat(); err != nil {
+			t.Fatal(err)
+		}
+		if p.scan == nil {
+			t.Fatalf("expected scanner to be initialized after AskFormat")
+		}
+		p.WaitForExit()
+		if got := out.String(); !strings.Contains(got, "Press Enter to exit...") {
+			t.Fatalf("unexpected output: %q", got)
+		}
+	})
+}
+
+func TestIsInteractiveTerminalNonFile(t *testing.T) {
+	var out bytes.Buffer
+	if IsInteractiveTerminal(strings.NewReader(""), &out) {
+		t.Fatal("expected non-file reader/writer not to be an interactive terminal")
+	}
+}
+
+func TestIsUserAbort(t *testing.T) {
+	if !IsUserAbort(huh.ErrUserAborted) {
+		t.Fatal("expected huh.ErrUserAborted to be recognized as user abort")
+	}
+	wrapped := fmt.Errorf("prompt failed: %w", huh.ErrUserAborted)
+	if !IsUserAbort(wrapped) {
+		t.Fatal("expected wrapped huh.ErrUserAborted to be recognized as user abort")
+	}
+	if IsUserAbort(fmt.Errorf("other error")) {
+		t.Fatal("expected unrelated error not to be recognized as user abort")
 	}
 }

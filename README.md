@@ -109,6 +109,7 @@ Any prompt answered via CLI flags is skipped; unspecified options still prompt i
 | `--cookie <string>` | Session cookie header for login-restricted works |
 | `--from-html <file>` | Convert a locally saved AO3 `.html` file offline |
 | `--delay <duration>` | Delay between individual chapter requests (default: `1.2s`) |
+| `--no-pause` | Exit immediately without waiting for Enter on Windows |
 | `--version` | Print version and exit |
 
 ## Supported AO3 URLs

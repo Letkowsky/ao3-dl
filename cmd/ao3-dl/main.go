@@ -2,10 +2,14 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -19,13 +23,60 @@ import (
 var version = "0.1.0-dev"
 
 func main() {
-	if err := run(); err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		os.Exit(1)
+	code := runMain(
+		os.Args[1:],
+		os.Stdin,
+		os.Stdout,
+		os.Stderr,
+		runtime.GOOS,
+		prompt.IsInteractiveTerminal(os.Stdin, os.Stdout),
+	)
+	if code != 0 {
+		os.Exit(code)
 	}
 }
 
-func run() error {
+func runMain(args []string, stdin io.Reader, stdout, stderr io.Writer, goos string, interactiveTTY bool) int {
+	prompter := prompt.New(stdin, stdout)
+	skipPause, err := run(args, prompter, stdout, stderr)
+	if hasNoPauseArg(args) {
+		skipPause = true
+	}
+	exitCode := 0
+	if err != nil {
+		fmt.Fprintf(stderr, "Error: %v\n", err)
+		exitCode = 1
+		if isAbortError(err) {
+			skipPause = true
+		}
+	}
+	if shouldPauseOnExit(goos, interactiveTTY, skipPause) {
+		prompter.WaitForExit()
+	}
+	return exitCode
+}
+
+func shouldPauseOnExit(goos string, interactiveTTY bool, skipPause bool) bool {
+	return goos == "windows" && interactiveTTY && !skipPause
+}
+
+func isAbortError(err error) bool {
+	return prompt.IsUserAbort(err) || errors.Is(err, context.Canceled)
+}
+
+func hasNoPauseArg(args []string) bool {
+	for _, a := range args {
+		if a == "--" {
+			break
+		}
+		if a == "--no-pause" || a == "-no-pause" || strings.HasPrefix(a, "--no-pause=") || strings.HasPrefix(a, "-no-pause=") {
+			return true
+		}
+	}
+	return false
+}
+
+func run(args []string, prompter *prompt.Prompter, stdout, stderr io.Writer) (bool, error) {
 	var (
 		formatFlag   string
 		chaptersFlag string
@@ -36,10 +87,12 @@ func run() error {
 		imagesFlag   bool
 		noImagesFlag bool
 		noSkinFlag   bool
+		noPauseFlag  bool
 		showVersion  bool
 	)
 
 	fs := flag.NewFlagSet("ao3-dl", flag.ContinueOnError)
+	fs.SetOutput(stderr)
 	fs.StringVar(&formatFlag, "format", "", "Output format: epub, azw3, mobi, or html")
 	fs.StringVar(&formatFlag, "f", "", "Output format (shorthand)")
 	fs.StringVar(&chaptersFlag, "chapters", "", "Chapters to download: all or range (e.g. 1-5, 8)")
@@ -52,58 +105,59 @@ func run() error {
 	fs.BoolVar(&imagesFlag, "images", false, "Include inline images without prompting")
 	fs.BoolVar(&noImagesFlag, "no-images", false, "Exclude inline images without prompting")
 	fs.BoolVar(&noSkinFlag, "no-workskin", false, "Do not embed the author's custom AO3 Work Skin CSS")
+	fs.BoolVar(&noPauseFlag, "no-pause", false, "Exit immediately without waiting for Enter on Windows")
 	fs.BoolVar(&showVersion, "version", false, "Print version and exit")
 
 	fs.Usage = func() {
-		fmt.Fprintf(os.Stderr, "ao3-dl %s - Download Archive of Our Own works to EPUB, AZW3, MOBI, or HTML\n\n", version)
-		fmt.Fprintf(os.Stderr, "Usage:\n  ao3-dl [flags] [url-or-work-id]\n\n")
-		fmt.Fprintf(os.Stderr, "Defaults (used in interactive prompts or when flags are omitted):\n")
-		fmt.Fprintf(os.Stderr, "  Format:        epub (choices: epub [default], azw3, mobi, html)\n")
-		fmt.Fprintf(os.Stderr, "  Chapters:      all  (entire work [default], range like 1-5, or checklist)\n")
-		fmt.Fprintf(os.Stderr, "  Images:        included by default (use --no-images to skip)\n")
-		fmt.Fprintf(os.Stderr, "  Work Skin:     included by default (use --no-workskin to skip)\n")
-		fmt.Fprintf(os.Stderr, "  Output Path:   <Title> - <Author>[ (Ch X-Y)].<ext>\n")
-		fmt.Fprintf(os.Stderr, "  Request Delay: %s between individual chapter requests\n\n", ao3.DefaultDelay)
-		fmt.Fprintf(os.Stderr, "Examples:\n")
-		fmt.Fprintf(os.Stderr, "  ao3-dl https://archiveofourown.org/works/12345678?view_full_work=true\n")
-		fmt.Fprintf(os.Stderr, "  ao3-dl -f epub -c 1-5 --no-images 12345678\n")
-		fmt.Fprintf(os.Stderr, "  ao3-dl --from-html saved_work.html -f azw3\n\n")
-		fmt.Fprintf(os.Stderr, "Flags:\n")
-		fmt.Fprintf(os.Stderr, "  -f, --format <fmt>       Output format: epub (default), azw3, mobi, html\n")
-		fmt.Fprintf(os.Stderr, "  -c, --chapters <expr>    Chapters to download: all (default) or range (e.g. 1-5, 8)\n")
-		fmt.Fprintf(os.Stderr, "  -o, --output <path>      Output file path (default: \"<Title> - <Author>.<ext>\")\n")
-		fmt.Fprintf(os.Stderr, "      --images             Include inline images without prompting (default behavior)\n")
-		fmt.Fprintf(os.Stderr, "      --no-images          Exclude inline images without prompting\n")
-		fmt.Fprintf(os.Stderr, "      --no-workskin        Omit the author's custom AO3 Work Skin CSS (included by default)\n")
-		fmt.Fprintf(os.Stderr, "      --cookie <string>    Session cookie header for login-restricted works\n")
-		fmt.Fprintf(os.Stderr, "      --from-html <file>   Convert a locally saved AO3 HTML file offline\n")
-		fmt.Fprintf(os.Stderr, "      --delay <duration>   Delay between individual chapter requests (default: %s)\n", ao3.DefaultDelay)
-		fmt.Fprintf(os.Stderr, "      --version            Print version and exit\n")
-		fmt.Fprintf(os.Stderr, "  -h, --help               Show this help message and exit\n")
+		fmt.Fprintf(stderr, "ao3-dl %s - Download Archive of Our Own works to EPUB, AZW3, MOBI, or HTML\n\n", version)
+		fmt.Fprintf(stderr, "Usage:\n  ao3-dl [flags] [url-or-work-id]\n\n")
+		fmt.Fprintf(stderr, "Defaults (used in interactive prompts or when flags are omitted):\n")
+		fmt.Fprintf(stderr, "  Format:        epub (choices: epub [default], azw3, mobi, html)\n")
+		fmt.Fprintf(stderr, "  Chapters:      all  (entire work [default], range like 1-5, or checklist)\n")
+		fmt.Fprintf(stderr, "  Images:        included by default (use --no-images to skip)\n")
+		fmt.Fprintf(stderr, "  Work Skin:     included by default (use --no-workskin to skip)\n")
+		fmt.Fprintf(stderr, "  Output Path:   <Title> - <Author>[ (Ch X-Y)].<ext>\n")
+		fmt.Fprintf(stderr, "  Request Delay: %s between individual chapter requests\n\n", ao3.DefaultDelay)
+		fmt.Fprintf(stderr, "Examples:\n")
+		fmt.Fprintf(stderr, "  ao3-dl https://archiveofourown.org/works/12345678?view_full_work=true\n")
+		fmt.Fprintf(stderr, "  ao3-dl -f epub -c 1-5 --no-images 12345678\n")
+		fmt.Fprintf(stderr, "  ao3-dl --from-html saved_work.html -f azw3\n\n")
+		fmt.Fprintf(stderr, "Flags:\n")
+		fmt.Fprintf(stderr, "  -f, --format <fmt>       Output format: epub (default), azw3, mobi, html\n")
+		fmt.Fprintf(stderr, "  -c, --chapters <expr>    Chapters to download: all (default) or range (e.g. 1-5, 8)\n")
+		fmt.Fprintf(stderr, "  -o, --output <path>      Output file path (default: \"<Title> - <Author>.<ext>\")\n")
+		fmt.Fprintf(stderr, "      --images             Include inline images without prompting (default behavior)\n")
+		fmt.Fprintf(stderr, "      --no-images          Exclude inline images without prompting\n")
+		fmt.Fprintf(stderr, "      --no-workskin        Omit the author's custom AO3 Work Skin CSS (included by default)\n")
+		fmt.Fprintf(stderr, "      --cookie <string>    Session cookie header for login-restricted works\n")
+		fmt.Fprintf(stderr, "      --from-html <file>   Convert a locally saved AO3 HTML file offline\n")
+		fmt.Fprintf(stderr, "      --delay <duration>   Delay between individual chapter requests (default: %s)\n", ao3.DefaultDelay)
+		fmt.Fprintf(stderr, "      --no-pause           Exit immediately without waiting for Enter on Windows\n")
+		fmt.Fprintf(stderr, "      --version            Print version and exit\n")
+		fmt.Fprintf(stderr, "  -h, --help               Show this help message and exit\n")
 	}
 
-	if err := fs.Parse(os.Args[1:]); err != nil {
+	if err := fs.Parse(args); err != nil {
 		if err == flag.ErrHelp {
-			return nil
+			return true, nil
 		}
-		return err
+		return noPauseFlag, err
 	}
 
 	if showVersion {
-		fmt.Printf("ao3-dl %s\n", version)
-		return nil
+		fmt.Fprintf(stdout, "ao3-dl %s\n", version)
+		return true, nil
 	}
 
 	if imagesFlag && noImagesFlag {
-		return fmt.Errorf("--images and --no-images cannot be used together")
+		return noPauseFlag, fmt.Errorf("--images and --no-images cannot be used together")
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	prompter := prompt.New(os.Stdin, os.Stdout)
 	logFn := func(msg string) {
-		fmt.Fprintln(os.Stderr, msg)
+		fmt.Fprintln(stderr, msg)
 	}
 
 	client, err := ao3.NewClient(ao3.ClientOptions{
@@ -111,7 +165,7 @@ func run() error {
 		Cookie: cookieFlag,
 	})
 	if err != nil {
-		return err
+		return noPauseFlag, err
 	}
 
 	var (
@@ -120,10 +174,10 @@ func run() error {
 	)
 
 	if strings.TrimSpace(fromHTMLFlag) != "" {
-		fmt.Fprintf(os.Stdout, "Reading local HTML file: %s\n", fromHTMLFlag)
+		fmt.Fprintf(stdout, "Reading local HTML file: %s\n", fromHTMLFlag)
 		work, cached, err = ao3.LoadFromHTMLFile(fromHTMLFlag)
 		if err != nil {
-			return err
+			return noPauseFlag, err
 		}
 	} else {
 		rawURL := ""
@@ -132,19 +186,19 @@ func run() error {
 		} else {
 			rawURL, err = prompter.AskWorkURL()
 			if err != nil {
-				return err
+				return noPauseFlag, err
 			}
 		}
 
 		workID, _, err := ao3.ParseWorkURL(rawURL)
 		if err != nil {
-			return err
+			return noPauseFlag, err
 		}
 
-		fmt.Fprintf(os.Stdout, "Fetching work metadata for ID %s...\n", workID)
+		fmt.Fprintf(stdout, "Fetching work metadata for ID %s...\n", workID)
 		work, cached, err = client.FetchInitialWork(ctx, workID, logFn)
 		if err != nil {
-			return err
+			return noPauseFlag, err
 		}
 	}
 
@@ -155,12 +209,12 @@ func run() error {
 	if strings.TrimSpace(formatFlag) != "" {
 		format, err = model.ParseFormat(formatFlag)
 		if err != nil {
-			return err
+			return noPauseFlag, err
 		}
 	} else {
 		format, err = prompter.AskFormat()
 		if err != nil {
-			return err
+			return noPauseFlag, err
 		}
 	}
 
@@ -172,13 +226,13 @@ func run() error {
 	if strings.TrimSpace(chaptersFlag) != "" {
 		selectedNums, err = model.ParseChapterSelection(chaptersFlag, work.TotalChapters())
 		if err != nil {
-			return err
+			return noPauseFlag, err
 		}
 		allChapters = len(selectedNums) == work.TotalChapters()
 	} else {
 		selectedNums, allChapters, err = prompter.AskChapters(work)
 		if err != nil {
-			return err
+			return noPauseFlag, err
 		}
 	}
 
@@ -192,17 +246,17 @@ func run() error {
 	default:
 		includeImages, err = prompter.AskIncludeImages()
 		if err != nil {
-			return err
+			return noPauseFlag, err
 		}
 	}
 
 	if strings.TrimSpace(fromHTMLFlag) != "" {
 		if err := client.FinalizeLocalWork(ctx, work, cached, fromHTMLFlag, selectedNums, includeImages, logFn); err != nil {
-			return err
+			return noPauseFlag, err
 		}
 	} else {
 		if err := client.LoadSelectedChapters(ctx, work, cached, selectedNums, includeImages, logFn); err != nil {
-			return err
+			return noPauseFlag, err
 		}
 	}
 
@@ -220,17 +274,23 @@ func run() error {
 		outPath = model.DefaultOutputFilename(work, opts)
 	}
 
-	fmt.Fprintf(os.Stdout, "Generating %s: %s\n", strings.ToUpper(string(format)), outPath)
+	fmt.Fprintf(stdout, "Generating %s: %s\n", strings.ToUpper(string(format)), outPath)
 	if err := ebook.Write(work, opts, outPath); err != nil {
-		return err
+		return noPauseFlag, err
+	}
+
+	savedPath := outPath
+	if absPath, absErr := filepath.Abs(outPath); absErr == nil {
+		savedPath = absPath
 	}
 
 	info, err := os.Stat(outPath)
 	if err == nil {
-		fmt.Fprintf(os.Stdout, "Done! Saved %s (%d chapters, %d embedded images, %.1f KiB)\n",
+		fmt.Fprintf(stdout, "Done! Saved %s (%d chapters, %d embedded images, %.1f KiB)\n",
 			outPath, len(work.Chapters), len(work.Images), float64(info.Size())/1024.0)
 	} else {
-		fmt.Fprintf(os.Stdout, "Done! Saved %s\n", outPath)
+		fmt.Fprintf(stdout, "Done! Saved %s\n", outPath)
 	}
-	return nil
+	fmt.Fprintf(stdout, "Output saved to: %s\n", savedPath)
+	return noPauseFlag, nil
 }
