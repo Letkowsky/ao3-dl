@@ -1,7 +1,7 @@
 BINARY_NAME := ao3-dl
 CMD_PATH    := ./cmd/ao3-dl
 DIST_DIR    := ./dist
-VERSION     ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo "0.1.0-dev")
+VERSION     ?= 0.3.1
 LDFLAGS     := -s -w -X main.version=$(VERSION)
 
 .PHONY: all build test vet release clean

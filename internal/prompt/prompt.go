@@ -98,11 +98,54 @@ func (p *Prompter) PrintWorkSummary(w *model.Work) {
 	if len(w.Rating) > 0 {
 		fmt.Fprintf(p.Out, "  Rating:   %s\n", strings.Join(w.Rating, ", "))
 	}
+	if len(w.Warnings) > 0 {
+		fmt.Fprintf(p.Out, "  Warnings: %s\n", strings.Join(w.Warnings, ", "))
+	}
 	if w.Words != "" {
 		fmt.Fprintf(p.Out, "  Words:    %s\n", w.Words)
 	}
 	fmt.Fprintf(p.Out, "  Chapters: %d\n", w.TotalChapters())
 	fmt.Fprintln(p.Out)
+}
+
+// MatureContentPrompt is the confirmation message displayed before downloading
+// a work labeled with mature or sensitive content.
+const MatureContentPrompt = "This work could contain mature or sensitive content. Do you want to continue?"
+
+// AskMatureContent asks the user for permission before continuing to download
+// a work labeled with mature or sensitive content. Defaults to yes (true).
+func (p *Prompter) AskMatureContent(reasons []string) (bool, error) {
+	if p.UseTUI {
+		proceed := true
+		confirm := huh.NewConfirm().
+			Title(MatureContentPrompt).
+			Affirmative("Yes (default)").
+			Negative("No").
+			Value(&proceed)
+		if len(reasons) > 0 {
+			confirm = confirm.Description(strings.Join(reasons, " • "))
+		}
+		if err := confirm.Run(); err != nil {
+			return false, err
+		}
+		return proceed, nil
+	}
+
+	for {
+		fmt.Fprintf(p.Out, "%s [Y/n] (default: yes): ", MatureContentPrompt)
+		line, err := p.readLine()
+		if err != nil {
+			return false, err
+		}
+		switch strings.ToLower(line) {
+		case "", "y", "yes":
+			return true, nil
+		case "n", "no":
+			return false, nil
+		default:
+			fmt.Fprintln(p.Out, "Please answer y or n.")
+		}
+	}
 }
 
 // AskWorkURL prompts the user for an Archive of Our Own work link or numeric ID.

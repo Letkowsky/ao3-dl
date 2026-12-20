@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -243,5 +244,151 @@ func TestIsAbortError(t *testing.T) {
 	}
 	if shouldPauseOnExit("windows", true, isAbortError(context.Canceled)) {
 		t.Fatal("expected abort error to skip pause on exit")
+	}
+}
+
+func writeVariantFixture(t *testing.T, rating, warning string) string {
+	t.Helper()
+	data, err := os.ReadFile(fixturePath(t))
+	if err != nil {
+		t.Fatalf("read base fixture: %v", err)
+	}
+	modified := strings.Replace(string(data), "General Audiences", rating, 1)
+	modified = strings.Replace(modified, "No Archive Warnings Apply", warning, 1)
+	p := filepath.Join(t.TempDir(), "variant.html")
+	if err := os.WriteFile(p, []byte(modified), 0o600); err != nil {
+		t.Fatalf("write variant fixture: %v", err)
+	}
+	return p
+}
+
+const maturePromptText = "This work could contain mature or sensitive content. Do you want to continue?"
+
+func TestRunMainMatureWorkDefaultYesContinues(t *testing.T) {
+	fixture := writeVariantFixture(t, "Mature", "No Archive Warnings Apply")
+	outPath := filepath.Join(t.TempDir(), "mature.epub")
+
+	var stdout, stderr bytes.Buffer
+	code := runMain(
+		[]string{"--from-html", fixture, "-f", "epub", "-c", "all", "--no-images", "-o", outPath},
+		strings.NewReader("\n"),
+		&stdout,
+		&stderr,
+		"linux",
+		false,
+	)
+	if code != 0 {
+		t.Fatalf("runMain exited %d, stderr:\n%s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), maturePromptText) {
+		t.Fatalf("expected mature content prompt in stdout:\n%s", stdout.String())
+	}
+	if _, err := os.Stat(outPath); err != nil {
+		t.Fatalf("expected output file %s to exist: %v", outPath, err)
+	}
+}
+
+func TestRunMainMatureWorkDeclinedCancelsDownload(t *testing.T) {
+	fixture := writeVariantFixture(t, "Explicit", "No Archive Warnings Apply")
+	outPath := filepath.Join(t.TempDir(), "explicit.epub")
+
+	var stdout, stderr bytes.Buffer
+	code := runMain(
+		[]string{"--from-html", fixture, "-f", "epub", "-c", "all", "--no-images", "-o", outPath},
+		strings.NewReader("n\n"),
+		&stdout,
+		&stderr,
+		"linux",
+		false,
+	)
+	if code != 0 {
+		t.Fatalf("runMain exited %d, stderr:\n%s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), maturePromptText) {
+		t.Fatalf("expected mature content prompt in stdout:\n%s", stdout.String())
+	}
+	if !strings.Contains(stdout.String(), "Download cancelled.") {
+		t.Fatalf("expected cancellation message in stdout:\n%s", stdout.String())
+	}
+	if strings.Contains(stdout.String(), "Generating ") || strings.Contains(stdout.String(), "Output saved to:") {
+		t.Fatalf("did not expect generation or save output after decline:\n%s", stdout.String())
+	}
+	if _, err := os.Stat(outPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected output file %s not to exist, got err=%v", outPath, err)
+	}
+}
+
+func TestRunMainSensitiveWarningOnTeenWorkPrompts(t *testing.T) {
+	fixture := writeVariantFixture(t, "Teen And Up Audiences", "Graphic Depictions Of Violence")
+	outPath := filepath.Join(t.TempDir(), "teen-violence.epub")
+
+	var stdout, stderr bytes.Buffer
+	code := runMain(
+		[]string{"--from-html", fixture, "-f", "epub", "-c", "all", "--no-images", "-o", outPath},
+		strings.NewReader("no\n"),
+		&stdout,
+		&stderr,
+		"linux",
+		false,
+	)
+	if code != 0 {
+		t.Fatalf("runMain exited %d, stderr:\n%s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), maturePromptText) {
+		t.Fatalf("expected mature content prompt in stdout:\n%s", stdout.String())
+	}
+	if !strings.Contains(stdout.String(), "Download cancelled.") {
+		t.Fatalf("expected cancellation message in stdout:\n%s", stdout.String())
+	}
+	if _, err := os.Stat(outPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected output file %s not to exist, got err=%v", outPath, err)
+	}
+}
+
+func TestRunMainNotRatedWorkPrompts(t *testing.T) {
+	fixture := writeVariantFixture(t, "Not Rated", "No Archive Warnings Apply")
+	outPath := filepath.Join(t.TempDir(), "not-rated.epub")
+
+	var stdout, stderr bytes.Buffer
+	code := runMain(
+		[]string{"--from-html", fixture, "-f", "epub", "-c", "all", "--no-images", "-o", outPath},
+		strings.NewReader("y\n"),
+		&stdout,
+		&stderr,
+		"linux",
+		false,
+	)
+	if code != 0 {
+		t.Fatalf("runMain exited %d, stderr:\n%s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), maturePromptText) {
+		t.Fatalf("expected mature content prompt in stdout:\n%s", stdout.String())
+	}
+	if _, err := os.Stat(outPath); err != nil {
+		t.Fatalf("expected output file %s to exist: %v", outPath, err)
+	}
+}
+
+func TestRunMainYesFlagSkipsMaturePrompt(t *testing.T) {
+	fixture := writeVariantFixture(t, "Mature", "Major Character Death")
+	outPath := filepath.Join(t.TempDir(), "mature-yes.epub")
+
+	var stdout, stderr bytes.Buffer
+	code := runMain(
+		[]string{"-y", "--from-html", fixture, "-f", "epub", "-c", "all", "--no-images", "-o", outPath},
+		strings.NewReader(""),
+		&stdout,
+		&stderr,
+		"linux",
+		false,
+	)
+	if code != 0 {
+		t.Fatalf("runMain exited %d, stderr:\n%s", code, stderr.String())
+	}
+	if strings.Contains(stdout.String(), maturePromptText) {
+		t.Fatalf("did not expect mature content prompt with -y flag:\n%s", stdout.String())
+	}
+	if _, err := os.Stat(outPath); err != nil {
+		t.Fatalf("expected output file %s to exist: %v", outPath, err)
 	}
 }

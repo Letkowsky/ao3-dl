@@ -185,3 +185,45 @@ func DefaultOutputFilename(w *Work, opts ExportOptions) string {
 	}
 	return filepath.Clean(name + "." + ext)
 }
+
+// MatureOrSensitiveReasons inspects the work's AO3 Rating and Archive Warnings
+// and returns human-readable labels for any tags indicating mature, explicit,
+// unrated, or sensitive content. An empty slice means the work is rated for
+// General or Teen audiences with no sensitive Archive Warnings.
+func (w *Work) MatureOrSensitiveReasons() []string {
+	if w == nil {
+		return nil
+	}
+	var reasons []string
+	for _, r := range w.Rating {
+		trimmed := strings.TrimSpace(r)
+		if trimmed == "" {
+			continue
+		}
+		switch strings.ToLower(trimmed) {
+		case "general audiences", "teen and up audiences":
+			// Non-adult AO3 ratings.
+		default:
+			reasons = append(reasons, "Rating: "+trimmed)
+		}
+	}
+	for _, warn := range w.Warnings {
+		trimmed := strings.TrimSpace(warn)
+		if trimmed == "" {
+			continue
+		}
+		switch strings.ToLower(trimmed) {
+		case "no archive warnings apply", "none":
+			// Explicitly marked free of AO3's sensitive archive warnings.
+		default:
+			reasons = append(reasons, "Archive Warning: "+trimmed)
+		}
+	}
+	return reasons
+}
+
+// HasMatureOrSensitiveContent reports whether the work carries a mature/adult/unrated
+// rating or any sensitive AO3 Archive Warning.
+func (w *Work) HasMatureOrSensitiveContent() bool {
+	return len(w.MatureOrSensitiveReasons()) > 0
+}

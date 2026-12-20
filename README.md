@@ -13,6 +13,7 @@ A single-executable CLI tool that downloads works from [Archive of Our Own (AO3)
   - `HTML` (`.html`): Single-file offline HTML5 webpage with dark-mode support
 - **Interactive chapter selection:** Download the entire work (default), type flexible chapter ranges (`1-5`, `1, 3, 7-`, etc.), or pick specific chapters from a checklist showing titles and publication dates.
 - **Inline images (included by default):** Interactively asks whether to download and embed inline illustrations/dividers offline (default: yes), or use `--no-images` for smaller text-only files. Supports PNG, JPEG, GIF, and WebP.
+- **Mature/sensitive content confirmation:** Automatically detects works rated `Mature`, `Explicit`, or `Not Rated`, or carrying AO3 Archive Warnings, and asks for confirmation before continuing (default: yes; use `-y` / `--yes` to auto-confirm).
 - **AO3-friendly fetching:** Fetches primarily from AO3's nginx-cached `download.archiveofourown.org` HTML endpoint (1 fast cached request containing full metadata and all chapters for minimal load on AO3's Rails servers), with automatic fallback to `/works/{id}` when needed (e.g. restricted works). Uses HTTPS by default and falls back to HTTP only on non-timeout TLS/connection errors. Honors `HTTP 429` / `Retry-After` headers with bounded backoff.
 - **Works with adult gates, restricted works, and saved HTML:** Automatically passes `view_adult=true`, supports `--cookie` for login-restricted works, and supports `--from-html` for offline conversion.
 - **Single static binary:** Cross-compiles cleanly to standalone executables for Linux, Windows (`.exe`), and macOS.
@@ -110,6 +111,7 @@ Any prompt answered via CLI flags is skipped; unspecified options still prompt i
 | `--from-html <file>` | Convert a locally saved AO3 `.html` file offline |
 | `--delay <duration>` | Delay between individual chapter requests (default: `1.2s`) |
 | `--no-pause` | Exit immediately without waiting for Enter on Windows |
+| `-y, --yes` | Automatically confirm mature or sensitive content prompt |
 | `--version` | Print version and exit |
 
 ## Supported AO3 URLs

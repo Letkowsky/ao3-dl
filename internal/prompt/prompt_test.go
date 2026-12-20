@@ -139,3 +139,54 @@ func TestIsUserAbort(t *testing.T) {
 		t.Fatal("expected unrelated error not to be recognized as user abort")
 	}
 }
+
+func TestPrintWorkSummaryIncludesWarnings(t *testing.T) {
+	var out bytes.Buffer
+	p := New(strings.NewReader(""), &out)
+	w := &model.Work{
+		Title:    "Test",
+		Authors:  []string{"Author"},
+		Rating:   []string{"Teen And Up Audiences"},
+		Warnings: []string{"Graphic Depictions Of Violence"},
+	}
+	p.PrintWorkSummary(w)
+	if !strings.Contains(out.String(), "  Warnings: Graphic Depictions Of Violence\n") {
+		t.Fatalf("expected warnings line in summary output:\n%s", out.String())
+	}
+}
+
+func TestAskMatureContent(t *testing.T) {
+	cases := []struct {
+		name     string
+		input    string
+		want     bool
+		wantWarn bool
+	}{
+		{name: "empty defaults to yes", input: "\n", want: true},
+		{name: "lowercase y", input: "y\n", want: true},
+		{name: "uppercase YES", input: "YES\n", want: true},
+		{name: "lowercase n", input: "n\n", want: false},
+		{name: "lowercase no", input: "no\n", want: false},
+		{name: "invalid then n", input: "invalid\nn\n", want: false, wantWarn: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var out bytes.Buffer
+			p := New(strings.NewReader(tc.input), &out)
+			got, err := p.AskMatureContent([]string{"Rating: Mature"})
+			if err != nil {
+				t.Fatalf("AskMatureContent error: %v", err)
+			}
+			if got != tc.want {
+				t.Fatalf("got %v, want %v", got, tc.want)
+			}
+			if !strings.Contains(out.String(), MatureContentPrompt) {
+				t.Fatalf("output missing prompt %q:\n%s", MatureContentPrompt, out.String())
+			}
+			if tc.wantWarn && !strings.Contains(out.String(), "Please answer y or n.") {
+				t.Fatalf("expected retry hint in output:\n%s", out.String())
+			}
+		})
+	}
+}

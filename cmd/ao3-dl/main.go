@@ -20,7 +20,7 @@ import (
 	"github.com/letkowsky/ao3-dl/internal/prompt"
 )
 
-var version = "0.1.0-dev"
+var version = "0.3.1"
 
 func main() {
 	code := runMain(
@@ -88,6 +88,7 @@ func run(args []string, prompter *prompt.Prompter, stdout, stderr io.Writer) (bo
 		noImagesFlag bool
 		noSkinFlag   bool
 		noPauseFlag  bool
+		yesFlag      bool
 		showVersion  bool
 	)
 
@@ -106,6 +107,8 @@ func run(args []string, prompter *prompt.Prompter, stdout, stderr io.Writer) (bo
 	fs.BoolVar(&noImagesFlag, "no-images", false, "Exclude inline images without prompting")
 	fs.BoolVar(&noSkinFlag, "no-workskin", false, "Do not embed the author's custom AO3 Work Skin CSS")
 	fs.BoolVar(&noPauseFlag, "no-pause", false, "Exit immediately without waiting for Enter on Windows")
+	fs.BoolVar(&yesFlag, "yes", false, "Automatically confirm mature or sensitive content prompt")
+	fs.BoolVar(&yesFlag, "y", false, "Automatically confirm mature or sensitive content prompt (shorthand)")
 	fs.BoolVar(&showVersion, "version", false, "Print version and exit")
 
 	fs.Usage = func() {
@@ -133,6 +136,7 @@ func run(args []string, prompter *prompt.Prompter, stdout, stderr io.Writer) (bo
 		fmt.Fprintf(stderr, "      --from-html <file>   Convert a locally saved AO3 HTML file offline\n")
 		fmt.Fprintf(stderr, "      --delay <duration>   Delay between individual chapter requests (default: %s)\n", ao3.DefaultDelay)
 		fmt.Fprintf(stderr, "      --no-pause           Exit immediately without waiting for Enter on Windows\n")
+		fmt.Fprintf(stderr, "  -y, --yes                Automatically confirm mature or sensitive content prompt\n")
 		fmt.Fprintf(stderr, "      --version            Print version and exit\n")
 		fmt.Fprintf(stderr, "  -h, --help               Show this help message and exit\n")
 	}
@@ -203,6 +207,17 @@ func run(args []string, prompter *prompt.Prompter, stdout, stderr io.Writer) (bo
 	}
 
 	prompter.PrintWorkSummary(work)
+
+	if reasons := work.MatureOrSensitiveReasons(); len(reasons) > 0 && !yesFlag {
+		proceed, err := prompter.AskMatureContent(reasons)
+		if err != nil {
+			return noPauseFlag, err
+		}
+		if !proceed {
+			fmt.Fprintln(stdout, "Download cancelled.")
+			return noPauseFlag, nil
+		}
+	}
 
 	// 1. Format selection.
 	var format model.Format
